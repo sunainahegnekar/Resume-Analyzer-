@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AI Resume Analyzer</title>
+
+  <!-- PDF Library -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.9.3/html2pdf.bundle.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --muted: #6b7280;
+      --accent: #16a34a;
+      --accent-dark: #0b6f33;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+      --good: #10b981;
+      --border: rgba(0,0,0,0.06);
+      --text: #111827;
+    }
+
+    body.dark {
+      --bg: #0b1220;
+      --card: #071029;
+      --muted: #94a3b8;
+      --accent: #22c55e;
+      --accent-dark: #15803d;
+      --text: #e6eef6;
+      --border: rgba(255,255,255,0.06);
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    .container {
+      max-width: 860px;
+      margin: 36px auto;
+      background: var(--card);
+      padding: 26px;
+      border-radius: 12px;
+      box-shadow: 0 6px 22px rgba(0,0,0,0.05);
+      border: 1px solid var(--border);
+    }
+
+    h1 { margin: 0 0 14px; font-size: 22px; }
+
+    .upload-box {
+      border: 2px dashed var(--border);
+      padding: 14px;
+      border-radius: 10px;
+      text-align: center;
+    }
+
+    .btn {
+      background: var(--accent);
+      color: white;
+      border: none;
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 14px;
+    }
+
+    .result-box { margin-top: 20px; padding: 16px; border: 1px solid var(--border); border-radius: 10px; }
+
+    .analysis-output { margin-top: 10px; line-height: 1.35; }
+
+    .score-badge {
+      display: inline-block;
+      background: var(--accent);
+      color: #fff;
+      padding: 6px 12px;
+      border-radius: 20px;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    /* PROGRESS BARS */
+    .progress-section { margin-top: 20px; }
+
+    .progress-row {
+      margin-bottom: 12px;
+    }
+
+    .progress-label { font-size: 14px; margin-bottom: 4px; }
+
+    .progress-bar {
+      width: 100%;
+      height: 10px;
+      background: var(--border);
+      border-radius: 20px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 20px;
+      transition: width .5s ease;
+    }
+
+    /* HEATMAP */
+    .heatmap-section {
+      margin-top: 22px;
+    }
+
+    .heatmap-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+      gap: 10px;
+    }
+
+    .heatmap-item {
+      padding: 10px;
+      border-radius: 10px;
+      text-align: center;
+      font-size: 14px;
+      font-weight: 600;
+      color: white;
+    }
+
+    .heatmap-strong { background: #16a34a; }
+    .heatmap-medium { background: #f59e0b; }
+    .heatmap-weak { background: #dc2626; }
+  </style>
+</head>
+
+<body>
+
+<div class="container">
+  <h1>AI Resume Analyzer</h1>
+
+  <form action="/analyze" method="POST" enctype="multipart/form-data" onsubmit="showLoading()">
+    <div class="upload-box">
+      <h3>Upload PDF Resume</h3>
+      <input type="file" name="resume" accept="application/pdf" required>
+      <br><br>
+      <button class="btn">Analyze Resume</button>
+    </div>
+  </form>
+
+  <div id="loading" style="display:none; text-align:center; margin-top:15px;">
+    <div style="font-size:14px; color:var(--muted);">Analyzing your resume...</div>
+  </div>
+
+  {% if result %}
+  <div class="result-box" id="resultCard">
+
+    <h2>Analysis Result</h2>
+
+    <!-- ADDED: PDF DOWNLOAD BUTTON -->
+    <button class="btn" id="downloadPdfBtn" style="margin-bottom:12px;">⬇️ Download PDF</button>
+
+    <div class="analysis-output" id="analysisOutput">
+      {{ result|safe }}
+    </div>
+
+    <!-- PROGRESS BARS -->
+    <div class="progress-section" id="progressSection">
+      <h2>📊 ATS Breakdown</h2>
+      <div id="progressBars"></div>
+    </div>
+
+    <!-- SKILL HEATMAP -->
+    <div class="heatmap-section" id="heatmapSection">
+      <h2>🔥 Skill Gap Heatmap</h2>
+      <div class="heatmap-grid" id="heatmapGrid"></div>
+    </div>
+
+  </div>
+  {% endif %}
+</div>
+
+<script>
+  function showLoading() {
+    document.getElementById("loading").style.display = "block";
+  }
+
+  // Extract breakdown JSON from the hidden comment
+  window.addEventListener("DOMContentLoaded", () => {
+    const output = document.getElementById("analysisOutput");
+    if (!output) return;
+
+    const html = output.innerHTML;
+    const match = html.match(/BREAKDOWN_JSON=({.*})/);
+
+    if (!match) return;
+
+    const breakdown = JSON.parse(match[1]);
+
+    generateProgressBars(breakdown);
+    generateHeatmap(breakdown);
+  });
+
+  // ------------- PROGRESS BARS -------------
+  function generateProgressBars(b) {
+    const section = document.getElementById("progressBars");
+
+    const items = {
+      "Contact Info": b.contact_info,
+      "Sections": b.sections,
+      "Keywords": b.keywords,
+      "Metrics": b.metrics,
+      "Action Verbs": b.action_format,
+      "Skills": b.skills,
+      "Length": b.length
+    };
+
+    section.innerHTML = "";
+
+    for (let k in items) {
+      const val = items[k];
+      let color = "#16a34a";
+      if (val < 6) color = "#dc2626";
+      else if (val < 12) color = "#f59e0b";
+
+      section.innerHTML += `
+        <div class="progress-row">
+          <div class="progress-label">${k}: ${val}/20</div>
+          <div class="progress-bar">
+            <div class="progress-fill" style="width:${val * 5}%; background:${color};"></div>
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  // ------------- SKILL GAP HEATMAP -------------
+  function generateHeatmap(b) {
+    const grid = document.getElementById("heatmapGrid");
+    grid.innerHTML = "";
+
+    const areas = {
+      "Contact Info": b.contact_info,
+      "Experience": b.sections,
+      "Keywords": b.keywords,
+      "Metrics": b.metrics,
+      "Skills Match": b.skills,
+      "Action Verbs": b.action_format
+    };
+
+    for (let k in areas) {
+      const val = areas[k];
+
+      let cls = "heatmap-strong";
+      if (val < 6) cls = "heatmap-weak";
+      else if (val < 12) cls = "heatmap-medium";
+
+      grid.innerHTML += `<div class="heatmap-item ${cls}">${k}</div>`;
+    }
+  }
+
+  // ------------- PDF DOWNLOAD BUTTON (ADDED) -------------
+  document.addEventListener("DOMContentLoaded", () => {
+    const btn = document.getElementById("downloadPdfBtn");
+    if (!btn) return;
+
+    btn.addEventListener("click", () => {
+      const element = document.getElementById("resultCard");
+
+      html2pdf()
+        .set({
+          margin: 0.5,
+          filename: "resume-analysis.pdf",
+          image: { type: "jpeg", quality: 0.98 },
+          html2canvas: { scale: 1.2 },
+          jsPDF: { unit: "in", format: "a4", orientation: "portrait" }
+        })
+        .from(element)
+        .save();
+    });
+  });
+</script>
+
+</body>
+</html>
